@@ -87,6 +87,17 @@
     #content pre code { background: none; border: 0; padding: 0; font-size: inherit; }
     .crumb { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
     .crumb[hidden] { display: none; }
+    /* Experiment web pages are shown full width inside a frame */
+    main.wide { max-width: none; }
+    .page-frame {
+      display: block;
+      width: 100%;
+      height: calc(100vh - 150px);
+      min-height: 480px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+    }
     .table-scroll { overflow-x: auto; margin: 0 0 16px; }
     #content table { border-collapse: collapse; width: 100%; font-size: 15px; }
     #content th, #content td {
@@ -117,8 +128,8 @@
     </div>
   </header>
 
-  <main class="wrap">
-    <p class="crumb" id="crumb" hidden><a href="#/">← Back to Backend</a> · <span id="crumb-path"></span></p>
+  <main class="wrap" id="main">
+    <p class="crumb" id="crumb" hidden><a href="#/">← Back to Backend</a> · <span id="crumb-path"></span><span id="crumb-extra"></span></p>
     <div id="content">
       <p class="status">Loading Backend…</p>
     </div>
@@ -142,6 +153,8 @@
     const crumb = document.getElementById('crumb');
     const crumbPath = document.getElementById('crumb-path');
     const source = document.getElementById('source');
+    const main = document.getElementById('main');
+    const crumbExtra = document.getElementById('crumb-extra');
 
     // Clean up a path like "LAB/exp1/../exp2/README.md" -> "LAB/exp2/README.md".
     // Returns null if the path tries to go above the repository.
@@ -167,10 +180,15 @@
       return /^([a-z]+:|\/\/)/i.test(href);
     }
 
+    // Experiment web pages (.html) are shown inside this site. Django
+    // template files are also .html but are source code, not pages.
+    function isWebPage(path) {
+      return /\.html?$/i.test(path) && !/(^|\/)templates\//i.test(path);
+    }
+
     // Decide where a link inside a Markdown file should go:
-    //  - .md files open here on this site
-    //  - .html pages open as live pages on the Backend GitHub Pages site
-    //  - folders and other files open on GitHub
+    //  - .md files and experiment web pages open here on this site
+    //  - folders and other files (code, templates, data) open on GitHub
     function linkTarget(href, currentPath) {
       if (isAbsolute(href)) return href;
       if (href.startsWith('#')) return '#/' + encodeURI(currentPath) + href;
@@ -181,8 +199,7 @@
       const path = normalise(folderOf(currentPath) + decodeURIComponent(filePart));
       if (path === null) return REPO;
 
-      if (/\.md$/i.test(path)) return '#/' + encodeURI(path) + anchor;
-      if (/\.html?$/i.test(path)) return PAGES + encodeURI(path) + anchor;
+      if (/\.md$/i.test(path) || isWebPage(path)) return '#/' + encodeURI(path) + anchor;
       const isFile = /\.[a-z0-9]+$/i.test(path);
       return REPO + (isFile ? '/blob/main/' : '/tree/main/') + encodeURI(path);
     }
@@ -208,9 +225,43 @@
 
     let loaded = { path: null, markdown: '' };
 
+    // Show an experiment web page from the Backend GitHub Pages site in a frame.
+    function showWebPage(path, anchor) {
+      const url = PAGES + encodeURI(path) + (anchor ? '#' + encodeURIComponent(anchor) : '');
+
+      main.classList.add('wide');
+      crumb.hidden = false;
+      crumbPath.textContent = path.split('/').join(' / ');
+      crumbExtra.textContent = ' · ';
+      const fullPage = document.createElement('a');
+      fullPage.href = url;
+      fullPage.target = '_blank';
+      fullPage.rel = 'noopener';
+      fullPage.textContent = 'Open full page ↗';
+      crumbExtra.appendChild(fullPage);
+
+      source.href = REPO + '/blob/main/' + encodeURI(path);
+      source.textContent = 'View code on GitHub';
+      content.className = 'frame';
+
+      const frame = document.createElement('iframe');
+      frame.className = 'page-frame';
+      frame.title = path;
+      frame.src = url;
+      content.replaceChildren(frame);
+
+      document.title = path.split('/').pop() + ' — Abhi Kumar Agrawal';
+      window.scrollTo(0, 0);
+    }
+
     async function showPage() {
       const route = currentRoute();
       const path = normalise(route.path);
+
+      if (path && isWebPage(path)) {
+        showWebPage(path, route.anchor);
+        return;
+      }
 
       if (!path || !/\.md$/i.test(path)) {
         location.hash = '#/';
@@ -218,6 +269,8 @@
       }
 
       const isHome = path === 'README.md';
+      main.classList.remove('wide');
+      crumbExtra.textContent = '';
       crumb.hidden = isHome;
       crumbPath.textContent = path.split('/').join(' / ');
       source.href = isHome ? REPO : REPO + '/blob/main/' + encodeURI(path);
