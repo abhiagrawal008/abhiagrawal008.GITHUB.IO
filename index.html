@@ -59,9 +59,34 @@
       border-bottom: 1px solid var(--border);
     }
     #content h2 a { color: var(--text); }
-    #content h2 a::after { content: " ↗"; font-size: 0.75em; color: var(--muted); }
+    /* Only links that leave the site get the arrow */
+    #content h2 a[href^="http"]::after { content: " ↗"; font-size: 0.75em; color: var(--muted); }
+    #content h3 { font-size: 1.2rem; margin: 28px 0 8px; }
+    #content h4 { font-size: 1rem; margin: 20px 0 8px; }
     #content p { margin: 8px 0 16px; }
-    #content h2 + p { color: var(--muted); }
+    #content.home h2 + p { color: var(--muted); }
+    #content ul, #content ol { padding-left: 1.6em; margin: 8px 0 16px; }
+    #content li { margin: 4px 0; }
+    #content img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; }
+    #content hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+    #content blockquote {
+      margin: 0 0 16px;
+      padding: 0 16px;
+      color: var(--muted);
+      border-left: 4px solid var(--border);
+    }
+    #content pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px 16px;
+      overflow-x: auto;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    #content pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+    .crumb { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
+    .crumb[hidden] { display: none; }
     .table-scroll { overflow-x: auto; margin: 0 0 16px; }
     #content table { border-collapse: collapse; width: 100%; font-size: 15px; }
     #content th, #content td {
@@ -72,7 +97,7 @@
     }
     #content th { background: var(--surface); font-weight: 600; }
     #content tr:hover td { background: var(--surface); }
-    #content td:first-child { white-space: nowrap; }
+    #content.home td:first-child { white-space: nowrap; }
     #content code {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -87,12 +112,13 @@
 <body>
   <header class="top">
     <div class="wrap">
-      <span class="brand">abhiagrawal008</span>
-      <a class="repo" href="https://github.com/abhiagrawal008/Backend">View Backend on GitHub</a>
+      <a class="brand" href="#/">abhiagrawal008</a>
+      <a class="repo" id="source" href="https://github.com/abhiagrawal008/Backend">View Backend on GitHub</a>
     </div>
   </header>
 
   <main class="wrap">
+    <p class="crumb" id="crumb" hidden><a href="#/">← Back to Backend</a> · <span id="crumb-path"></span></p>
     <div id="content">
       <p class="status">Loading Backend…</p>
     </div>
@@ -100,47 +126,167 @@
 
   <footer>
     <div class="wrap">
-      Content is loaded from the
-      <a href="https://github.com/abhiagrawal008/Backend/blob/main/README.md">Backend README</a>,
-      so new experiments show up here automatically.
+      Pages are loaded from the
+      <a href="https://github.com/abhiagrawal008/Backend">Backend repository</a>,
+      so new experiments and reports show up here automatically.
     </div>
   </footer>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
   <script>
     const REPO = 'https://github.com/abhiagrawal008/Backend';
-    const RAW = 'https://raw.githubusercontent.com/abhiagrawal008/Backend/main/README.md';
-    const content = document.getElementById('content');
+    const RAW = 'https://raw.githubusercontent.com/abhiagrawal008/Backend/main/';
+    const PAGES = 'https://abhiagrawal008.github.io/Backend/';
 
-    // README links are relative to the Backend repo; point them at GitHub instead.
-    function toGitHub(href) {
-      if (/^([a-z]+:|#|\/\/)/i.test(href)) return href;
-      const path = href.replace(/^\.\//, '');
-      const isFile = /\.[a-z0-9]+$/i.test(path.split('#')[0]);
-      return `${REPO}/${isFile ? 'blob' : 'tree'}/main/${path}`;
+    const content = document.getElementById('content');
+    const crumb = document.getElementById('crumb');
+    const crumbPath = document.getElementById('crumb-path');
+    const source = document.getElementById('source');
+
+    // Clean up a path like "LAB/exp1/../exp2/README.md" -> "LAB/exp2/README.md".
+    // Returns null if the path tries to go above the repository.
+    function normalise(path) {
+      const parts = [];
+      for (const part of path.split('/')) {
+        if (part === '' || part === '.') continue;
+        if (part === '..') {
+          if (parts.length === 0) return null;
+          parts.pop();
+        } else {
+          parts.push(part);
+        }
+      }
+      return parts.join('/');
     }
 
-    fetch(RAW, { cache: 'no-cache' })
-      .then(res => {
-        if (!res.ok) throw new Error(res.status);
-        return res.text();
-      })
-      .then(md => {
-        content.innerHTML = marked.parse(md);
-        content.querySelectorAll('a[href]').forEach(a => {
-          a.href = toGitHub(a.getAttribute('href'));
-        });
-        content.querySelectorAll('table').forEach(table => {
-          const scroll = document.createElement('div');
-          scroll.className = 'table-scroll';
-          table.replaceWith(scroll);
-          scroll.appendChild(table);
-        });
-      })
-      .catch(() => {
-        content.innerHTML = '<h1>Backend</h1><p class="status">Could not load the list right now. ' +
-          '<a href="' + REPO + '">Open the Backend repository on GitHub</a>.</p>';
+    function folderOf(path) {
+      return path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+    }
+
+    function isAbsolute(href) {
+      return /^([a-z]+:|\/\/)/i.test(href);
+    }
+
+    // Decide where a link inside a Markdown file should go:
+    //  - .md files open here on this site
+    //  - .html pages open as live pages on the Backend GitHub Pages site
+    //  - folders and other files open on GitHub
+    function linkTarget(href, currentPath) {
+      if (isAbsolute(href)) return href;
+      if (href.startsWith('#')) return '#/' + encodeURI(currentPath) + href;
+
+      const hashAt = href.indexOf('#');
+      const filePart = hashAt < 0 ? href : href.slice(0, hashAt);
+      const anchor = hashAt < 0 ? '' : href.slice(hashAt);
+      const path = normalise(folderOf(currentPath) + decodeURIComponent(filePart));
+      if (path === null) return REPO;
+
+      if (/\.md$/i.test(path)) return '#/' + encodeURI(path) + anchor;
+      if (/\.html?$/i.test(path)) return PAGES + encodeURI(path) + anchor;
+      const isFile = /\.[a-z0-9]+$/i.test(path);
+      return REPO + (isFile ? '/blob/main/' : '/tree/main/') + encodeURI(path);
+    }
+
+    // Heading ids in the same style as GitHub, so links like #code-review-task-6 work.
+    function slug(text) {
+      return text.trim().toLowerCase()
+        .replace(/[^\p{L}\p{N}_\- ]+/gu, '')
+        .replace(/ /g, '-');
+    }
+
+    // Read the page to show from the address, e.g. "#/LAB/exp1/REPORT.md#results".
+    function currentRoute() {
+      const hash = location.hash;
+      if (!hash.startsWith('#/') || hash === '#/') return { path: 'README.md', anchor: '' };
+      const rest = hash.slice(2);
+      const hashAt = rest.indexOf('#');
+      return {
+        path: decodeURI(hashAt < 0 ? rest : rest.slice(0, hashAt)),
+        anchor: hashAt < 0 ? '' : decodeURIComponent(rest.slice(hashAt + 1))
+      };
+    }
+
+    let loaded = { path: null, markdown: '' };
+
+    async function showPage() {
+      const route = currentRoute();
+      const path = normalise(route.path);
+
+      if (!path || !/\.md$/i.test(path)) {
+        location.hash = '#/';
+        return;
+      }
+
+      const isHome = path === 'README.md';
+      crumb.hidden = isHome;
+      crumbPath.textContent = path.split('/').join(' / ');
+      source.href = isHome ? REPO : REPO + '/blob/main/' + encodeURI(path);
+      source.textContent = isHome ? 'View Backend on GitHub' : 'View this file on GitHub';
+      content.className = isHome ? 'home' : '';
+
+      // Only download the file again when a different page is opened.
+      if (loaded.path !== path) {
+        content.innerHTML = '<p class="status">Loading…</p>';
+        try {
+          const res = await fetch(RAW + encodeURI(path), { cache: 'no-cache' });
+          if (!res.ok) throw new Error(res.status);
+          loaded = { path, markdown: await res.text() };
+        } catch (err) {
+          loaded = { path: null, markdown: '' };
+          content.innerHTML = '<h1>Page not found</h1><p class="status"></p>';
+          content.querySelector('.status').textContent = 'Could not load ' + path + '.';
+          return;
+        }
+      }
+
+      content.innerHTML = marked.parse(loaded.markdown);
+
+      const used = {};
+      content.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(heading => {
+        let id = slug(heading.textContent);
+        if (id in used) {
+          used[id] += 1;
+          id += '-' + used[id];
+        } else {
+          used[id] = 0;
+        }
+        heading.id = id;
       });
+
+      content.querySelectorAll('a[href]').forEach(a => {
+        a.setAttribute('href', linkTarget(a.getAttribute('href'), path));
+      });
+
+      // Images are served from the Backend GitHub Pages site.
+      content.querySelectorAll('img[src]').forEach(img => {
+        const src = img.getAttribute('src');
+        if (isAbsolute(src)) return;
+        const imgPath = normalise(folderOf(path) + decodeURIComponent(src));
+        if (imgPath) img.src = PAGES + encodeURI(imgPath);
+      });
+
+      content.querySelectorAll('table').forEach(table => {
+        const scroll = document.createElement('div');
+        scroll.className = 'table-scroll';
+        table.replaceWith(scroll);
+        scroll.appendChild(table);
+      });
+
+      const title = content.querySelector('h1');
+      document.title = isHome
+        ? 'Abhi Kumar Agrawal — Backend'
+        : (title ? title.textContent : path) + ' — Abhi Kumar Agrawal';
+
+      const target = route.anchor && document.getElementById(route.anchor);
+      if (target) {
+        target.scrollIntoView();
+      } else {
+        window.scrollTo(0, 0);
+      }
+    }
+
+    window.addEventListener('hashchange', showPage);
+    showPage();
   </script>
 </body>
 </html>
